@@ -1,0 +1,845 @@
+---
+output:
+  html_document:
+    df_print: paged
+  pdf_document:
+    latex_engine: xelatex
+fontsize: 10pt
+geometry: margin=0.5in
+---
+
+# Appendix B
+
+## BMW Pricing Challenge
+
+## Data
+
+• Provide an overview of your project dataset, including the types of information/variables it contains.
+
+• Explain how you handled missing or implausible values (if there were any) or any other data preprocessing steps.
+
+• Summarize your data using appropriate descriptive statistics for the variables of interest.
+
+• Include visualizations (e.g., scatterplots, histograms, boxplots etc.) to explore variable distributions and relationships.
+
+```{r, echo=FALSE, message=FALSE}
+# Remember to setwd()
+library(dplyr)
+#library(caret)
+library(ggplot2)
+library(car)
+library(MLmetrics)
+library(gridExtra)
+library(GGally)
+library(reshape2)
+
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(knitr)
+library(kableExtra)
+
+
+library(lubridate)
+library(tidyverse)
+library(table1)
+library(corrr)
+library(patchwork)
+```
+
+```{r, echo=TRUE}
+data <- read.csv("BMWpricing_updated.csv",header=TRUE)
+head(data)
+```
+
+```{r, echo=TRUE}
+#Read the data (notes for my teammate:please read it in your own way and just save its name to "data".)
+# Print initial summary
+cat("Data Summary Before Cleaning:\n")
+summary(data)
+summary(data$mileage)
+
+# Calculate outlier threshold
+extreme_threshold <- quantile(data$mileage, 0.99, na.rm = TRUE)
+
+# Calculate vehicle age and clean mileage data
+data <- data %>% 
+  mutate(
+    vehicle_age = as.numeric(difftime(
+      as.Date(sold_at, format = "%m/%d/%Y"), 
+      as.Date(registration_date, format = "%m/%d/%Y"),
+      units = "days"
+    ) / 365.25)
+  ) %>%
+  mutate(
+    mileage = case_when(
+      mileage < 0 ~ NA_real_,  # Remove negative values
+      mileage > extreme_threshold ~ NA_real_,  # Remove extreme outliers
+      TRUE ~ mileage
+    )
+  )
+data = na.omit(data)
+
+# Print summary after cleaning
+cat("\n\nData Summary After Cleaning:\n")
+summary(data)
+summary(data$mileage)
+
+# Preview the cleaned data
+head(data)
+```
+
+```{r,  plot_cont, fig.width=9, fig.height=12}
+library(ggplot2)
+library(gridExtra)
+
+# Create individual scatterplots
+p1 <- ggplot(data, aes(x = mileage, y = price)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", color = "red") +
+  theme_minimal() +
+  labs(title = "Price vs Mileage",
+       x = "Mileage",
+       y = "Price")
+
+p2 <- ggplot(data, aes(x = engine_power, y = price)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", color = "red") +
+  theme_minimal() +
+  labs(title = "Price vs Engine Power",
+       x = "Engine Power",
+       y = "Price")
+
+p3 <- ggplot(data, aes(x = vehicle_age, y = price)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm", color = "red") +
+  theme_minimal() +
+  labs(title = "Price vs Vehicle Age",
+       x = "Vehicle Age",
+       y = "Price")
+
+# Interaction plots
+p4 <- ggplot(data, aes(x = mileage, y = price, color = engine_power)) +
+  geom_point(alpha = 0.3) +
+  scale_color_viridis_c() +
+  theme_minimal() +
+  labs(title = "Price vs Mileage (colored by Engine Power)",
+       x = "Mileage",
+       y = "Price")
+
+p5 <- ggplot(data, aes(x = mileage, y = price, color = vehicle_age)) +
+  geom_point(alpha = 0.3) +
+  scale_color_viridis_c() +
+  theme_minimal() +
+  labs(title = "Price vs Mileage (colored by Vehicle Age)",
+       x = "Mileage",
+       y = "Price")
+
+p6 <- ggplot(data, aes(x = engine_power, y = price, color = vehicle_age)) +
+  geom_point(alpha = 0.3) +
+  scale_color_viridis_c() +
+  theme_minimal() +
+  labs(title = "Price vs Engine Power (colored by Vehicle Age)",
+       x = "Engine Power",
+       y = "Price")
+
+# Arrange plots in a grid
+grid.arrange(p1, p2, p3, p4, p5, p6, ncol = 2)
+
+```
+
+```{r, echo=TRUE, featuresplot,fig.width=9, fig.height=5}
+# Boxplots for Price vs Features
+# Initialize a list to store the plots
+plots <- list()
+
+# Generate 8 box plots and store them in the list
+for (i in 1:8) {
+    feature_name <- paste0("feature_", i)
+    p <- ggplot(data, aes(x = .data[[feature_name]], y = price)) +
+        geom_boxplot() +
+        labs(title = paste("Price vs", feature_name), x = feature_name, y = "Price") +
+        theme_minimal()
+    
+    plots[[i]] <- p  # Store the plot in the list
+}
+
+(plots[[1]] | plots[[2]] | plots[[3]] | plots[[4]]) /
+(plots[[5]] | plots[[6]] | plots[[7]] | plots[[8]])
+```
+
+```{r, echo=TRUE, catplot,fig.width=9, fig.height=5}
+# Boxplots for Price vs Features
+# Initialize a list to store the plots
+plots <- list()
+
+categorical_vars <- c("model_key", "fuel", "paint_color", "car_type")
+for (i in 1:4) {
+    feature_name <- categorical_vars[i]
+    p <- ggplot(data, aes(x = .data[[feature_name]], y = price)) +
+        geom_boxplot() +
+        labs(title = paste("Price vs", feature_name), x = feature_name, y = "Price") +
+        theme_minimal()
+    
+    plots[[i]] <- p  # Store the plot in the list
+}
+
+
+(plots[[1]] | plots[[2]]) /
+(plots[[3]] | plots[[4]])
+```
+
+```{r, echo=TRUE}
+
+train_data <- data[data$obs_type == "Training", ]
+validation_data <- data[data$obs_type == "Validation", ]
+
+cat("Train data:", nrow(train_data), "Validation data:", nrow(validation_data), "\n")
+```
+
+## Modeling and Analysis
+
+• Perform exploratory data analysis on the training data set to identify potential relationships between your outcome and predictors. Assess which variables you want to include in the model based on these insights.
+
+• Choose predictors to include in the model based on your exploratory data analysis, or the necessity of including a specific covariate to address your research questions, and/or through variable selection approaches. Clearly specify your chosen predictors and provide a rationale for your choices.
+
+• Write your linear regression model using notation in the context of your research questions.
+
+• Concisely state the model assumptions and that you will use R to fit the regression model. Include all your R code in the Appendix section (see instructions below).
+
+• Present the key statistics from your regression model, including coefficient estimates, p-values, and R-squared. You can format this information in tables or include the model summary output directly from R.
+
+• Create relevant visualizations to illustrate model fit.
+
+• Interpret the results of your model in the context of your research questions. Clearly explain your interpretations and findings.
+
+### EDA & Feature Engineering
+
+\
+\#### Continuous variables
+
+```{r, echo=TRUE}
+df1 <- train_data %>% select(price, vehicle_age, mileage, engine_power)
+# Compute the correlation matrix
+correlation_matrix <- cor(df1, use = "complete.obs")
+correlation_long <- melt(correlation_matrix)
+
+# Plot the correlation matrix as a heatmap with scores
+ggplot(correlation_long, aes(x = Var1, y = Var2, fill = value)) +
+  geom_tile(color = "white") +
+  scale_fill_gradient2(low = "blue", high = "red", mid = "white", 
+                       midpoint = 0, limit = c(-1, 1), space = "Lab",
+                       name = "Correlation") +
+  geom_text(aes(label = round(value, 2)), color = "black", size = 3) +  # Add correlation scores
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1),
+    plot.title = element_text(hjust = 0.5)
+  ) +
+  labs(title = "Correlation Heatmap with Scores", x = "Variables", y = "Variables")
+
+```
+
+```{r continuous_eda, echo=FALSE, warning=FALSE, message=FALSE}
+# Create the pairwise scatterplot matrix with correlations
+ggpairs(
+  df1,
+  title = "Pairwise Relationships among Continuous Variables",
+  upper = list(continuous = wrap("cor", size = 4, alignPercent = 0.5)),
+  lower = list(continuous = "points"),
+  diag = list(continuous = "densityDiag")
+) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14)
+  )
+
+```
+
+#### Categorical variables
+
+```{r, echo=TRUE,  plot_type, fig.height=3}
+# car type vs. price
+# Count the occurrences of each car type
+car_type_counts <- table(train_data$car_type)
+print(car_type_counts)
+```
+
+The distribution of car types suggests that some categories, like convertible, coupe, subcompact, and van, have relatively low frequencies. These can be collapsed into broader categories based on meaningful groupings. For example:
+
+Luxury: Convertible, Coupe Compact: Hatchback, Subcompact Utility: SUV, Van Standard: Estate, Sedan
+
+```{r, echo=TRUE}
+# Collapse car type categories into broader groups
+train_data$car_type_grouped <- dplyr::recode(train_data$car_type,
+                                                "estate" = "Standard",
+                                                "sedan" = "Standard",
+                                                "suv" = "Utility",
+                                                "van" = "Utility",
+                                                "hatchback" = "Compact",
+                                                "subcompact" = "Compact",
+                                                "convertible" = "Luxury",
+                                                "coupe" = "Luxury")
+
+ggplot(train_data, aes(x = car_type_grouped, y = price)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of Price by Car Type", x = "Car type grouped", y = "Price")
+```
+
+To collapse the paint_color variable, we can group similar colors into broader categories such as:
+
+Neutral: black, white, silver, grey Vibrant: red, blue, green, yellow Other: any uncommon or unspecified colors
+
+```{r, echo=TRUE,  plotcolor,  fig.height=3}
+# car type vs. color
+# Collapse paint color categories into broader groups
+train_data$color_grouped <- dplyr::recode(train_data$paint_color,
+                                             "black" = "Neutral",
+                                             "white" = "Neutral",
+                                             "silver" = "Neutral",
+                                             "grey" = "Neutral",
+                                             "red" = "Vibrant",
+                                             "blue" = "Vibrant",
+                                             "green" = "Vibrant",
+                                             "yellow" = "Vibrant",
+                                             .default = "Other")
+
+# boxplot
+ggplot(train_data, aes(x = color_grouped, y = price)) +
+  geom_boxplot() +
+  labs(title = "Boxplot of Color by Car Type", x = "Car Type", y = "Color")
+```
+
+Collapse the 75 categories of model_key into fewer meaningful groups based on average price:
+
+```{r, echo=TRUE}
+
+# Calculate the average price for each model
+model_avg_price <- train_data %>%
+  group_by(model_key) %>%
+  summarise(avg_price = mean(price, na.rm = TRUE)) %>%
+  arrange(avg_price)
+
+# Assign models to price categories based on their average price
+# (Adjust the price ranges based on observed values)
+train_data <- train_data %>%
+  left_join(model_avg_price, by = "model_key") %>%
+  mutate(model_grouped = case_when(
+    avg_price < 15000 ~ "Low",
+    avg_price >= 15000 & avg_price < 18000 ~ "Medium",
+    avg_price >= 18000 & avg_price < 30000 ~ "High",
+    avg_price >= 30000 ~ "Luxury"
+  ))
+
+
+# Count occurrences in each grouped category
+model_grouped_counts <- table(train_data$model_grouped)
+
+# Print the counts
+print(model_grouped_counts)
+
+# Visualize the relationship between grouped model categories and price
+ggplot(train_data, aes(x = model_grouped, y = price)) +
+  geom_boxplot() +
+  theme_minimal() +
+  labs(title = "Price by Grouped Model Key", x = "Model Group", y = "Price")
+
+```
+
+```{r plot1_categ, echo=TRUE, message=FALSE,  fig.height=6}
+# Function to create boxplots for categorical variables
+create_price_plot <- function(data, var_name, title) {
+  data %>%
+    ggplot(aes(x = .data[[var_name]], y = price, fill = .data[[var_name]])) +
+    geom_boxplot(alpha = 0.7) +  # Boxplot with mean point overlay
+    stat_summary(fun = mean, geom = "point", shape = 18, size = 3, color = "black") +
+    scale_y_continuous(labels = scales::dollar_format()) +
+    labs(
+      title = title,
+      x = tools::toTitleCase(gsub("_", " ", var_name)),
+      y = "Price (USD)"
+    ) +
+    theme_minimal() +
+    theme(
+      legend.position = "none",
+      axis.text.x = element_text(angle = 45, hjust = 1),
+      plot.title = element_text(size = 10)
+    )
+}
+
+# Create boxplots for the collapsed features and fuel type
+plot1_box <- create_price_plot(train_data, "fuel", "Price Distribution by Fuel Type")
+plot2_box <- create_price_plot(train_data, "color_grouped", "Price Distribution by Color Group")
+plot3_box <- create_price_plot(train_data, "car_type_grouped", "Price Distribution by Car Type Group")
+plot4_box <- create_price_plot(train_data, "model_grouped", "Price Distribution by Model Key Group")
+
+grid.arrange(plot1_box, plot2_box, plot3_box, plot4_box, nrow = 2, ncol=2)
+```
+
+Examining the relationship between categorical variables and price using one-way ANOVA.
+
+```{r anova_analysis_}
+# Define categorical variables
+categorical_vars <- c("model_grouped", "fuel", "color_grouped", "car_type_grouped",
+                     "feature_1", "feature_2", "feature_3", "feature_4",
+                     "feature_5", "feature_6", "feature_7", "feature_8")
+
+# Function to perform ANOVA and return formatted results
+perform_anova <- function(data, var_name) {
+  formula <- as.formula(paste("price ~", var_name))
+  anova_result <- aov(formula, data = data)
+  summary_stats <- summary(anova_result)[[1]]
+  
+  ss_total <- sum(summary_stats[,"Sum Sq"])
+  eta_sq <- summary_stats[1,"Sum Sq"] / ss_total
+  
+  return(list(
+    variable = var_name,
+    f_value = summary_stats[1,"F value"],
+    p_value = summary_stats[1,"Pr(>F)"],
+    eta_squared = eta_sq
+  ))
+}
+
+# Run ANOVA for each variable
+anova_results <- lapply(categorical_vars, function(var) perform_anova(train_data, var))
+
+# Create results data frame
+anova_df <- do.call(rbind, lapply(anova_results, function(x) {
+  data.frame(
+    Variable = x$variable,
+    F_Value = round(x$f_value, 2),
+    P_Value = format.pval(x$p_value, digits = 3),
+    Eta_Squared = round(x$eta_squared, 3)
+  )
+}))
+
+# Display ANOVA results in a formatted table
+anova_df
+```
+
+```{r anova_plot}
+ggplot(anova_df, aes(x = reorder(Variable, -Eta_Squared), y = Eta_Squared)) +
+  geom_bar(stat = "identity", fill = "lightblue") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(title = "ANOVA: Effect Size (Eta Squared) by Variable",
+       x = "Variable",
+       y = "Eta Squared")
+```
+
+Interpretation: model_grouped has by far the strongest relationship with price, explaining about 43% of the variance in prices.
+
+Examining relationships between categorical variables.(Chi-square)
+
+```{r chi_square}
+# Function to perform chi-square test
+perform_chisq <- function(data, var1, var2) {
+  contingency_table <- table(data[[var1]], data[[var2]])
+  test_result <- chisq.test(contingency_table)
+  
+  n <- sum(contingency_table)
+  min_dim <- min(dim(contingency_table)) - 1
+  cramer_v <- sqrt(test_result$statistic / (n * min_dim))
+  
+  return(list(
+    variables = paste(var1, "vs", var2),
+    chi_square = test_result$statistic,
+    p_value = test_result$p.value,
+    cramer_v = cramer_v
+  ))
+}
+
+# Create variable pairs
+main_cats <- c("model_grouped", "fuel", "color_grouped", "car_type_grouped")
+feature_vars <- paste0("feature_", 1:8)
+
+cat_pairs <- expand.grid(var1 = main_cats, var2 = main_cats, stringsAsFactors = FALSE) %>%
+  filter(var1 < var2)
+
+feature_pairs <- expand.grid(var1 = main_cats, var2 = feature_vars, stringsAsFactors = FALSE)
+all_pairs <- rbind(cat_pairs, feature_pairs)
+
+# Run chi-square tests
+chisq_results <- lapply(1:nrow(all_pairs), function(i) {
+  perform_chisq(train_data, all_pairs$var1[i], all_pairs$var2[i])
+})
+
+# Create results data frame
+chisq_df <- do.call(rbind, lapply(chisq_results, function(x) {
+  data.frame(
+    Variables = x$variables,
+    Chi_Square = round(x$chi_square, 2),
+    P_Value = format.pval(x$p_value, digits = 3),
+    Cramers_V = round(x$cramer_v, 3)
+  )
+}))
+
+head(chisq_df[order(-chisq_df$Cramers_V), ], 15)
+```
+
+feature_4 is highly correlated with columns model_grouped and car_type_grouped, and it will removed in training process to avoid multicollinearity issues. Also we will check multicollinearity using VIF:
+
+```{r}
+# Create model with all predictors
+full_model <- lm(price ~ mileage + engine_power + vehicle_age + 
+                 model_grouped + fuel + color_grouped + car_type_grouped +
+                 feature_1 + feature_2 + feature_3 + feature_4 +
+                 feature_5 + feature_6 + feature_7 + feature_8, 
+                 data = train_data)
+
+# Calculate VIF using the alias-adjusted method
+vif_result <- vif(full_model, type = "terms")
+print(vif_result)
+
+```
+
+Since all scaled GVIF values are not more than 5, the multicollinearity is not a significant concern.
+
+## Training
+
+### LR
+
+```{r, echo=TRUE}
+mlr <- lm(price ~ mileage * engine_power * vehicle_age + feature_1 + feature_2 + 
+            feature_3 + feature_5 + feature_6+ feature_7  + feature_8 
+          + car_type_grouped + color_grouped + model_grouped + fuel ,
+            data = train_data)
+
+
+# Model summary
+summary(mlr)
+
+# Plotting added variable plots
+avPlots(mlr)
+
+
+par(mfrow = c(2, 2)) 
+plot(mlr)
+
+```
+
+### LASSO
+
+```{r}
+# Load required libraries
+library(glmnet)
+library(ggplot2)
+
+# Prepare data matrix
+x_vars <- model.matrix(price ~ mileage * engine_power * vehicle_age + 
+                      feature_1 + feature_2 + feature_3 + feature_5 + 
+                      feature_6 + feature_7 + feature_8 + 
+                      car_type_grouped + color_grouped + 
+                      model_grouped + fuel, 
+                      data = train_data)[, -1]  # Remove intercept
+y_var <- train_data$price
+
+# Fit LASSO with cross-validation
+set.seed(123)  # for reproducibility
+cv_lasso <- cv.glmnet(x_vars, y_var, alpha = 1)
+best_lambda <- cv_lasso$lambda.min
+lasso_model <- glmnet(x_vars, y_var, alpha = 1, lambda = best_lambda)
+
+# Extract coefficients
+lasso_coefficients <- coef(lasso_model)
+lasso_coefficients <- as.matrix(lasso_coefficients)
+# Summarize the LASSO model
+print(lasso_coefficients)
+
+non_zero_coeffs <- lasso_coefficients[lasso_coefficients != 0, , drop = FALSE]
+
+# Get predictions
+predictions <- predict(lasso_model, newx = x_vars)
+residuals <- y_var - predictions
+
+# Model performance metrics
+RSS <- sum(residuals^2)  # Residual Sum of Squares
+TSS <- sum((y_var - mean(y_var))^2)  # Total Sum of Squares
+R_squared <- 1 - RSS/TSS
+adjusted_R_squared <- 1 - (1 - R_squared) * ((nrow(train_data) - 1) / (nrow(train_data) - length(non_zero_coeffs) - 1))
+RMSE <- sqrt(mean(residuals^2))
+residual_standard_error <- sqrt(RSS / (nrow(train_data) - length(non_zero_coeffs)))
+
+cat("\nLASSO Model Summary:\n")
+cat("-------------------\n")
+cat(sprintf("Residual standard error: %.4f on %d degrees of freedom\n", 
+            residual_standard_error, nrow(train_data) - length(non_zero_coeffs)))
+cat(sprintf("Multiple R-squared: %.4f\n", R_squared))
+cat(sprintf("Adjusted R-squared: %.4f\n", adjusted_R_squared))
+cat(sprintf("RMSE: %.4f\n", RMSE))
+
+# Diagnostic plots similar to `plot(mlr)`
+par(mfrow = c(2, 2))
+
+# Residuals vs Fitted
+plot(predictions, residuals, main = "Residuals vs Fitted", 
+     xlab = "Fitted Values", ylab = "Residuals", pch = 20)
+abline(h = 0, col = "red", lty = 2)
+
+# Normal Q-Q
+qqnorm(residuals, main = "Normal Q-Q Plot", pch = 20)
+qqline(residuals, col = "red", lty = 2)
+
+# Scale-Location Plot
+sqrt_std_residuals <- sqrt(abs(scale(residuals)))
+plot(predictions, sqrt_std_residuals, main = "Scale-Location Plot", 
+     xlab = "Fitted Values", ylab = "Sqrt(Standardized Residuals)", pch = 20)
+lines(lowess(predictions, sqrt_std_residuals), col = "red")
+
+# Residuals vs Leverage
+hat_values <- lm.influence(lm(y_var ~ x_vars))$hat
+plot(hat_values, residuals, main = "Residuals vs Leverage", 
+     xlab = "Leverage", ylab = "Residuals", pch = 20)
+abline(h = 0, col = "red", lty = 2)
+```
+
+## Prediction
+
+• Describe your validation data set. Comment on its similarity/dissimilarity to the training set. You can use summary statistics/plots for this assessment.
+
+• Create relevant visualizations, such as scatterplots of true versus predicted values to evaluate and discuss prediction performance.
+
+• Present statistics of predictive performance (e.g., mean squared error).
+
+```{r, echo=TRUE}
+# same feature extraction for validation set
+
+# Identify missing model keys in the validation data
+missing_model_keys <- validation_data %>%
+  filter(!model_key %in% model_avg_price$model_key)
+
+# Calculate the average price for missing model keys based on validation data
+missing_avg_price <- missing_model_keys %>%
+  group_by(model_key) %>%
+  summarise(avg_price = mean(price, na.rm = TRUE))
+
+combined_avg_price <- bind_rows(model_avg_price, missing_avg_price)
+
+
+validation_data <- validation_data %>%
+  left_join(combined_avg_price, by = "model_key") %>%
+  mutate(model_grouped = case_when(
+    avg_price < 10000 ~ "Low",
+    avg_price >= 10000 & avg_price < 18000 ~ "Medium",
+    avg_price >= 18000 & avg_price < 30000 ~ "High",
+    avg_price >= 30000 ~ "Luxury"
+  ))
+
+
+validation_data$color_grouped <- dplyr::recode(validation_data$paint_color,
+                                             "black" = "Neutral",
+                                             "white" = "Neutral",
+                                             "silver" = "Neutral",
+                                             "grey" = "Neutral",
+                                             "red" = "Vibrant",
+                                             "blue" = "Vibrant",
+                                             "green" = "Vibrant",
+                                             "yellow" = "Vibrant",
+                                             .default = "Other")
+validation_data$car_type_grouped <- dplyr::recode(validation_data$car_type,
+                                                "estate" = "Standard",
+                                                "sedan" = "Standard",
+                                                "suv" = "Utility",
+                                                "van" = "Utility",
+                                                "hatchback" = "Compact",
+                                                "subcompact" = "Compact",
+                                                "convertible" = "Luxury",
+                                                "coupe" = "Luxury")
+
+```
+
+```{r, echo=TRUE, message=FALSE, plottypecolor,  fig.height=6}
+
+# Create boxplots for the collapsed features and fuel type
+plot1_box <- create_price_plot(validation_data, "fuel", "Price Distribution by Fuel Type")
+plot2_box <- create_price_plot(validation_data, "color_grouped", "Price Distribution by Color Group")
+plot3_box <- create_price_plot(validation_data, "car_type_grouped", "Price Distribution by Car Type Group")
+plot4_box <- create_price_plot(validation_data, "model_grouped", "Price Distribution by Model Key Group")
+
+grid.arrange(plot1_box, plot2_box, plot3_box, plot4_box, nrow = 2, ncol=2)
+
+```
+
+```{r}
+# Create the pairwise scatterplot matrix with correlations
+ggpairs(
+  validation_data %>% select(price, vehicle_age, mileage, engine_power),
+  title = "Pairwise Relationships among Continuous Variables",
+  upper = list(continuous = wrap("cor", size = 4, alignPercent = 0.5)),
+  lower = list(continuous = "points"),
+  diag = list(continuous = "densityDiag")
+) +
+  theme_minimal() +
+  theme(
+    plot.title = element_text(hjust = 0.5, size = 14)
+  )
+
+```
+
+```{r}
+boxplot(price ~ obs_type, data = data,
+        main = "Price Distribution in Train and Validation Data",
+        xlab = "Dataset",
+        ylab = "Price",
+        col = c("lightblue", "lightgreen"))
+```
+
+```{r,  plot_compare_features, fig.width=12, fig.height=15}
+# Determine the global y-axis limits
+global_y_limits <- range(c(train_data$price, validation_data$price), na.rm = TRUE)
+
+plots <- list()
+plots_val <- list()
+
+for (i in seq(1, 8)) {
+    feature_name <- paste0("feature_", i)
+    
+    # Train plot
+    p <- ggplot(train_data, aes(x = .data[[feature_name]], y = price, fill = "Train")) +
+        geom_boxplot() +
+        scale_fill_manual(values = c("Train" = "lightblue")) +  
+        labs(title = paste("Train: Price vs ", feature_name), x = feature_name, y = "Price", fill = "") +
+        coord_cartesian(ylim = global_y_limits) +  
+        theme_minimal() +
+        theme(legend.position = "none")  
+    
+    # Validation plot
+    p_val <- ggplot(validation_data, aes(x = .data[[feature_name]], y = price, fill = "Validation")) +
+        geom_boxplot() +
+        scale_fill_manual(values = c("Validation" = "lightgreen")) +  
+        labs(title = paste("Validation: Price vs ", feature_name), x = feature_name, y = "Price", fill = "") +
+        coord_cartesian(ylim = global_y_limits) +  
+        theme_minimal()+
+        theme(legend.position = "none")  
+    
+
+    plots[[i]] <- p
+    plots_val[[i]] <- p_val
+}
+
+
+(plots[[1]] | plots_val[[1]] | plots[[2]] | plots_val[[2]]) /
+(plots[[3]] | plots_val[[3]] | plots[[4]] | plots_val[[4]]) /
+(plots[[5]] | plots_val[[5]] | plots[[6]] | plots_val[[6]]) /
+(plots[[7]] | plots_val[[7]] | plots[[8]] | plots_val[[8]])
+```
+
+```{r, echo=TRUE}
+# Comparing custom covariates frequency
+model_grouped_counts2 <- table(validation_data$model_grouped)
+color_grouped_counts <- table(train_data$color_grouped)
+color_grouped_counts2 <- table(validation_data$color_grouped)
+car_type_grouped_counts <- table(train_data$car_type_grouped)
+car_type_grouped_counts2 <- table(validation_data$car_type_grouped)
+print(model_grouped_counts)
+print(model_grouped_counts2)
+print(color_grouped_counts)
+print(color_grouped_counts2)
+print(car_type_grouped_counts)
+print(car_type_grouped_counts2)
+```
+
+Similarities and differences between training and validation data:
+
+\- Price: Training data has a more extreme outlier to the right compared to the validation data. Otherwise, other metrics like median, mean and quartiles are very similar.
+
+\- Mileage: Overall, the mileage distribution has very similar metrics between both sets of data.
+
+\- Engine power: Training data has a higher maximum engine power while validation data has a lower minimum engine power, but other metrics like median, mean and quartiles are very similar.
+
+\- Features: Overall, there are no notable differences between the frequency count of each feature between the two sets of data.
+
+\- Vehicle age: Most metrics are similar across the two sets of data, but the training data has a higher max value of vehicle age.
+
+\- Car_type_grouped: This is the only very notable difference between the two datasets: training data has significantly more models classified as "low" than the validation data, and validation data has significantly more models classified as "medium" than the training data.
+
+\- Color_grouped + Model_grouped: There are no notable differences between the frequency count of each classification within color_grouped and model_grouped across the two datasets.
+
+### LMR
+
+```{r, echo=TRUE}
+# make predictions
+validation_data$Predicted_Price <- predict(mlr, newdata = validation_data)
+```
+
+```{r, echo=TRUE}
+# Create the scatter plot
+ggplot(validation_data, aes(x = price, y = Predicted_Price)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red", linetype = "dashed") +
+  labs(x = "Observed Values", y = "Predicted Values",
+       title = "Observed vs. Predicted Values") +
+  theme_bw()
+
+# Residuals plot
+ggplot(validation_data, aes(x = 1:nrow(validation_data), y = price-Predicted_Price)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 0, color = "red", linetype = "dashed") +
+  labs(x = "Observation Index", y = "Residuals",
+       title = "Observed vs. Predicted Values") +
+  theme_bw()
+```
+
+```{r, echo=TRUE}
+# Extract observed and predicted values
+observed_values <- validation_data$price
+predicted_values <- validation_data$Predicted_Price
+
+# Calculate different prediction performance metrics
+rmse <- RMSE(predicted_values, observed_values)
+mae <- MAE(predicted_values, observed_values)
+mape <- MAPE(predicted_values, observed_values)
+r_squared <- R2_Score(predicted_values, observed_values)
+
+cat("Root Mean Squared Error (RMSE):", round(rmse, digits = 4))
+cat("\nMean Absolute Error (MAE):", round(mae, digits = 4))
+cat("\nR-squared (R^2) Score:", round(r_squared, digits = 4))
+cat("\nMean Absolute Percentage Error (MPE):", round(mape, digits = 4))
+
+
+```
+
+### LASSO
+
+```{r}
+validation_x <- model.matrix(price ~ mileage * engine_power * vehicle_age + 
+                           feature_1 + feature_2 + feature_3 + feature_5 + 
+                           feature_6 + feature_7 + feature_8 + 
+                           car_type_grouped + color_grouped + 
+                           model_grouped + fuel, 
+                           data = validation_data)[,-1]  # Remove intercept
+
+# Make predictions on validation data
+validation_data$Predicted_Price_LASSO  <- predict(lasso_model, newx = validation_x)
+
+# Create the scatter plot
+ggplot(validation_data, aes(x = price, y = Predicted_Price_LASSO)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 1, color = "red", linetype = "dashed") +
+  labs(x = "Observed Values", y = "Predicted Values",
+       title = "Observed vs. Predicted Values") +
+  theme_bw()
+
+# Residuals plot
+ggplot(validation_data, aes(x = 1:nrow(validation_data), y = price-Predicted_Price_LASSO)) +
+  geom_point() +
+  geom_abline(intercept = 0, slope = 0, color = "red", linetype = "dashed") +
+  labs(x = "Observation Index", y = "Residuals",
+       title = "Observed vs. Predicted Values") +
+  theme_bw()
+```
+
+```{r}
+observed_values <- validation_data$price
+predicted_values <- validation_data$Predicted_Price_LASSO
+
+# Calculate different prediction performance metrics
+rmse <- RMSE(predicted_values, observed_values)
+mae <- MAE(predicted_values, observed_values)
+mape <- MAPE(predicted_values, observed_values)
+r_squared <- R2_Score(predicted_values, observed_values)
+
+cat("Root Mean Squared Error (RMSE):", round(rmse, digits = 4))
+cat("\nMean Absolute Error (MAE):", round(mae, digits = 4))
+cat("\nR-squared (R^2) Score:", round(r_squared, digits = 4))
+cat("\nMean Absolute Percentage Error (MPE):", round(mape, digits = 4))
+```
